@@ -1,0 +1,199 @@
+Indie-Web 项目开发文档
+
+（阶段性总结 & 后续开发计划）
+
+1. 项目概览
+
+项目名称：indie-web
+
+项目目标：
+构建一个可持续演进、工程化规范、可扩展的全栈 Web 应用基础架构，作为：
+
+管理后台
+
+SaaS 原型
+
+独立站 / 内部系统
+
+后续微服务拆分的起点
+
+2. 当前技术栈（已稳定）
+2.1 后端（Backend）
+
+语言：Go
+
+Web 框架：Gin
+
+数据库：PostgreSQL 16
+
+数据库驱动：pgx / pgxpool
+
+密码加密：bcrypt
+
+认证方式：JWT（github.com/golang-jwt/jwt/v5）
+
+运行方式：Docker（不直接暴露端口）
+
+2.2 前端（Frontend）
+
+构建工具：Node + Vite（或等价）
+
+运行容器：Nginx
+
+对外端口：localhost:3000
+
+职责：
+
+静态资源服务
+
+/api/* 请求反向代理到后端
+
+2.3 基础设施（Infra）
+
+Docker
+
+Docker Compose
+
+.env 环境变量管理
+
+Nginx 反向代理
+
+3. 系统架构（非常重要）
+Browser / curl
+      ↓
+localhost:3000
+      ↓
+Nginx (frontend container)
+      ↓  /api/*
+Backend (Gin, :8080, container internal)
+      ↓
+PostgreSQL (container)
+
+架构约束（强制）
+
+❌ Backend 不直接暴露端口
+
+✅ 所有 API 只能通过 localhost:3000/api/*
+
+❌ 禁止绕过 Nginx 直接访问 Backend
+
+❌ 禁止同时存在多套鉴权逻辑
+
+4. 已完成功能（当前里程碑）
+4.1 用户系统
+4.1.1 用户表结构（最终版）
+users
+- id (uuid, primary key)
+- username (unique)
+- password_hash
+- email
+- level (int)
+- created_at
+
+4.1.2 已实现 API
+方法	路径	描述	是否需要 JWT
+POST	/api/users	用户注册	否
+POST	/api/login	用户登录	否
+GET	/api/me	当前用户信息	是
+GET	/api/users	用户列表	否（后续调整）
+GET	/api/db-check	数据库连通性	否
+5. JWT 认证系统（已稳定）
+5.1 JWT 规范（唯一标准）
+
+JWT 库：github.com/golang-jwt/jwt/v5
+
+签名算法：HS256
+
+密钥来源：.env 中的 JWT_SECRET
+
+JWT Claims 结构
+{
+  "sub": "<user_id>",
+  "username": "<username>",
+  "level": <int>,
+  "iat": <timestamp>,
+  "exp": <timestamp>
+}
+
+5.2 JWT 鉴权流程
+
+客户端调用 /api/login
+
+服务端返回 access_token
+
+客户端后续请求必须携带 Header：
+
+Authorization: Bearer <JWT_TOKEN>
+
+
+中间件校验 token 并注入 claims
+
+/api/me 等受保护接口读取 claims
+
+6. 关键工程经验（必须遵守）
+
+以下内容用于 避免之前已发生的工程性错误再次出现
+
+⚠️ 6.1 严禁功能重合（核心教训）
+
+禁止以下情况出现：
+
+❌ 两套 JWT 实现（手写 + 库）
+
+❌ 同一个 API 路径注册多次
+
+❌ 多个 JWT 中间件并存
+
+❌ 同一概念出现多个变量（如 jwtSecret）
+
+强制原则：
+
+一个功能 = 一个实现 = 一个入口
+
+⚠️ 6.2 JWT_SECRET 使用规则（强制）
+
+只在 main() 中读取
+
+类型永远是 string
+
+使用时才转换为 []byte
+
+禁止在 handler / middleware 中再次读取环境变量
+
+⚠️ 6.3 Docker & Go Module 规则
+
+新增依赖必须执行：
+
+go get <package>
+go mod tidy
+
+
+Docker 构建只信任 go.mod / go.sum
+
+修改后端代码后：
+
+docker compose up --build
+
+⚠️ 6.4 路由注册规则
+
+所有 /api/* 路由集中注册
+
+JWT 保护接口统一放入：
+
+auth := r.Group("/api")
+auth.Use(jwtAuth(jwtSecret))
+
+
+禁止重复注册相同路径
+
+7. 当前代码状态评估（结论）
+
+✅ JWT 实现唯一且一致
+
+✅ 登录 / 鉴权闭环完整
+
+✅ 编译通过
+
+✅ 行为符合安全预期
+
+✅ 可作为长期基线继续开发
